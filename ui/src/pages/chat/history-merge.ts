@@ -706,6 +706,7 @@ export function selectChatInputDisplay(
   queue: readonly ChatQueueItem[],
   inputs: ChatPendingInputsPage["items"],
   replaceSending?: (message: unknown, input: ChatPendingInputsPage["items"][number]) => boolean,
+  preview?: ChatPendingInputsPage["items"],
 ) {
   let identities = userIdentities.get(messages);
   if (!identities) {
@@ -740,6 +741,26 @@ export function selectChatInputDisplay(
     remaining--;
     return true;
   });
+  const queuedInputs = unseenInputs.filter(
+    (input) =>
+      input.queued && !input.steerNow && asNullableRecord(input.message)?.display !== false,
+  );
+  if (preview?.length) {
+    const local = new Set(queue.map((item) => item.sendRunId));
+    for (const item of preview) {
+      const run = item.runId;
+      if (
+        run &&
+        !userIds.has(item.id) &&
+        !sends.has(run) &&
+        !sends.has(`${run}:user`) &&
+        !local.has(run) &&
+        !accepted.has(run)
+      ) {
+        queuedInputs.push(item);
+      }
+    }
+  }
   return {
     hasHistory: remaining > 0,
     queue: queue.filter(
@@ -753,10 +774,7 @@ export function selectChatInputDisplay(
       (input) =>
         (!input.queued || input.steerNow) && asNullableRecord(input.message)?.display !== false,
     ),
-    queuedInputs: unseenInputs.filter(
-      (input) =>
-        input.queued && !input.steerNow && asNullableRecord(input.message)?.display !== false,
-    ),
+    queuedInputs,
   };
 }
 

@@ -250,6 +250,9 @@ const catalog = {
         followup: "Queued",
         waitingForAutomation: "Waiting for automation to finish",
         waitingForBackground: "Waiting for background work to finish",
+        updating: "Updating…",
+        unconfirmed: "Not confirmed",
+        retryRefresh: "Retry queue refresh",
         blockedByReview:
           "Queue paused. Review or discard the earlier held message in the conversation.",
         pausedByStop: "Queue paused",

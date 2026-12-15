@@ -6,12 +6,16 @@ import type {
   ChatInputReceipts,
   ChatPendingInputsPage,
 } from "../../../../packages/gateway-protocol/src/schema/logs-chat.js";
-import { hasOperatorAdminAccess } from "../../app/operator-access.ts";
+import { hasOperatorAdminAccess, hasOperatorSelfReadAccess } from "../../app/operator-access.ts";
 import { retryControlUiImport } from "../../app/stale-chunk-reload.ts";
 import { findChatSubmissionMessage } from "../../lib/chat/history-message-identity.ts";
 import { formatUiError } from "../../lib/format-error.ts";
+import { isGatewayAccessDeniedError } from "../../lib/gateway-errors.ts";
 import { isGatewayMethodAdvertised } from "../../lib/gateway-methods.ts";
-import { resolveUiSelectedSessionAgentId } from "../../lib/sessions/session-key.ts";
+import {
+  createUiSessionRowMatcher,
+  resolveUiSelectedSessionAgentId,
+} from "../../lib/sessions/session-key.ts";
 import { captureChatConnectionOwner } from "./chat-connection-owner.ts";
 import type {
   ChatPendingInputAction,
@@ -28,6 +32,7 @@ import {
   reconcileChatInputCustody,
 } from "./history-merge.ts";
 import { reconcileChatRunLifecycle } from "./run-lifecycle.ts";
+import { resolveChatSnapshotKey } from "./session-snapshot-key.ts";
 
 export type { PendingSteer } from "./chat-pending-input-display.ts";
 export { buildPendingInputQueueItems } from "./chat-pending-input-presentation.ts";
@@ -94,6 +99,66 @@ export function getChatPendingInputs(state: ChatState): ChatPendingInputView | u
 
 export function clearChatPendingInputs(state: ChatState): void {
   state.chatPendingInputs = undefined;
+  state.chatQueuePreview = undefined;
+}
+
+export function readChatQueuePreview(state: ChatState) {
+  const preview = state.chatQueuePreview;
+  const sessions = state.sessions;
+  if (
+    !preview ||
+    !state.connected ||
+    state.isRouteSessionPending?.() ||
+    !state.hello?.auth ||
+    !hasOperatorSelfReadAccess(state.hello.auth) ||
+    state.client !== preview.connection.client ||
+    state.client.offlineRecoveryRetired ||
+    !sessions?.isConnectionScopeCurrent?.(preview.connection) ||
+    sessions.state?.resultCached ||
+    preview.sessionId !== state.currentSessionId ||
+    preview.leaf !== state.chatDisplayedLeafEntryId ||
+    preview.snapshotKey !== resolveChatSnapshotKey(state, { sessionKey: state.sessionKey })
+  ) {
+    return [];
+  }
+  const matches = createUiSessionRowMatcher(state, state.sessionKey);
+  const row = sessions.state?.result?.sessions.find((entry) => matches(entry.key, entry.agentId));
+  if (
+    row?.sessionId !== preview.sessionId ||
+    (row.activeLeafEntryId !== undefined && row.activeLeafEntryId !== preview.leaf) ||
+    sessions.deletionState?.(row.key, row.agentId, row.sessionId)
+  ) {
+    return [];
+  }
+  return preview.items;
+}
+
+export function advanceChatQueuePreview(
+  state: ChatState,
+  view: ChatPendingInputView,
+  page: ChatPendingInputsPage | undefined,
+  receipts?: ChatInputReceipts,
+) {
+  const preview = state.chatQueuePreview;
+  if (!preview || !page) {
+    return;
+  }
+  if (
+    (page.queuedCount !== undefined && view.queuedInputs.length >= page.queuedCount) ||
+    (page.nextBefore === undefined && page.items.length === page.total)
+  ) {
+    state.chatQueuePreview = undefined;
+    return;
+  }
+  const ids = new Set(page.items.map((item) => item.id));
+  const runs = new Set(
+    [
+      ...page.items,
+      ...(receipts ?? []).filter((receipt) => receipt.state !== "pending" || !receipt.queued),
+    ].map((item) => item.runId),
+  );
+  const items = preview.items.filter((item) => !ids.has(item.id) && !runs.has(item.runId));
+  state.chatQueuePreview = items.length ? { ...preview, items } : undefined;
 }
 
 function collectChatInputRunIds(state: ChatState): string[] {
@@ -237,6 +302,7 @@ export function applyChatPendingInputs(
       void requestPendingInputPage(state, view.before, "refresh");
     }
   }
+  advanceChatQueuePreview(state, view, page, options.receipts);
   rotateInputReceipts(state, view, options.queriedRunIds);
   if (
     !view.request &&
@@ -266,9 +332,10 @@ export async function requestPendingInputPage(
     return;
   }
   const request = { before, kind, client, connectionEpoch: state.connectionEpoch };
+  const retrying = Boolean(view.error);
   view.request = request;
   view.error = undefined;
-  if (kind === "navigation") {
+  if (kind === "navigation" || retrying) {
     chatRunPresentation(state).publish();
   }
   const current = () => ownsPendingInputRequest(state, view, request);
@@ -277,6 +344,9 @@ export async function requestPendingInputPage(
     await fetchPendingInputPage(state, view, request, current);
   } catch (error) {
     if (current()) {
+      if (isGatewayAccessDeniedError(error)) {
+        state.chatQueuePreview = undefined;
+      }
       view.error = formatUiError(error);
     }
   } finally {

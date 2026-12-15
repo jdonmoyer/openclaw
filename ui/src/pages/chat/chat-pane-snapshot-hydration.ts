@@ -3,6 +3,8 @@ import { mergeStoredChatSessionSnapshot } from "./chat-board-snapshot.ts";
 import { projectChatFields } from "./chat-field-projection.ts";
 import { chatHistoryRequests, type InitialChatSnapshotHydration } from "./chat-history-state.ts";
 import { ChatPaneReplyNavigation } from "./chat-pane-reply-navigation.ts";
+import { chatRunPresentation } from "./chat-run-presentation.ts";
+import { preloadChatQueue } from "./components/chat-composer-regions.tsx";
 import {
   applyChatCacheSnapshot,
   cacheChatSessionSnapshot,
@@ -23,6 +25,9 @@ export abstract class ChatPaneSnapshotHydration extends ChatPaneReplyNavigation 
     const target = { sessionKey };
     const cache = state.chatMessagesBySession;
     const cacheKey = resolveChatSnapshotKey(state, target);
+    if (this.sessionSnapshotStore.readSavedAt(cacheKey) !== null) {
+      void preloadChatQueue();
+    }
     const generation = snapshotStoreGeneration;
     const requests = chatHistoryRequests(state);
     const isCurrent = () =>
@@ -45,7 +50,7 @@ export abstract class ChatPaneSnapshotHydration extends ChatPaneReplyNavigation 
       }
       const cached = mergeStoredChatSessionSnapshot(cache, state, target, storedSnapshot);
       if (!requests.acceptedHistory && cached) {
-        applyChatCacheSnapshot(state, cached);
+        chatRunPresentation(state).batch(() => applyChatCacheSnapshot(state, cached));
         cacheChatSessionSnapshot(cache, state, target, { ...cached, messages: state.chatMessages });
         this.syncSessionReactions();
         if (cached.progressCard !== undefined) {
