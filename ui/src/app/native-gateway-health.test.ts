@@ -5,7 +5,10 @@ import {
   createGatewayStoreTestStore,
   GATEWAY_STORE_TEST_HELLO,
 } from "./gateway-store.test-support.ts";
-import { startNativeGatewayHealthReporting } from "./native-gateway-health.runtime.ts";
+import {
+  countUnreadSessions,
+  startNativeGatewayHealthReporting,
+} from "./native-gateway-health.runtime.ts";
 
 const HEALTH = "__OPENCLAW_NATIVE_GATEWAY_HEALTH__";
 const EVENT = "openclaw:native-gateway-health-changed";
@@ -44,7 +47,7 @@ describe("native dashboard connection health", () => {
       const events = vi.fn();
       window.addEventListener(EVENT, events);
       cleanups.push(() => window.removeEventListener(EVENT, events));
-      const stop = startNativeGatewayHealthReporting(gateway);
+      const { dispose: stop } = startNativeGatewayHealthReporting(gateway);
       cleanups.push(stop);
       const gatewayUrl = gateway.connection.gatewayUrl;
       if (admitted) {
@@ -77,9 +80,61 @@ describe("native dashboard connection health", () => {
     },
   );
 
+  it("counts distinct unread sessions, including children and visible home sessions", () => {
+    type Row = { key: string; unread: boolean; children: Row[] };
+    const row = (key: string, unread: boolean, children: Row[] = []): Row => ({
+      key,
+      unread,
+      children,
+    });
+    const homes = new Map<string, Row & { metadataVisible: boolean }>([
+      ["main", { ...row("home", true), metadataVisible: true }],
+      ["shared", { ...row("home", true), metadataVisible: true }],
+      ["listed", { ...row("parent", true), metadataVisible: true }],
+      ["hidden", { ...row("hidden", true), metadataVisible: false }],
+    ]);
+    const host = {
+      expandedAgentId: () => "main",
+      mainSessionRow: (id: string) => homes.get(id) ?? null,
+      projectHomeSession: (home: Row & { metadataVisible: boolean }) => home,
+    };
+    const child = row("child", true);
+    const parent = row("parent", true, [child]);
+    const agents = ["main", "shared", "listed", "hidden", "absent"];
+    expect(countUnreadSessions(host, agents, [parent, row("read", false), child])).toBe(3);
+    expect(countUnreadSessions(host, agents, [row("parent", false)])).toBe(1);
+    expect(countUnreadSessions(host, undefined, [])).toBe(1);
+    expect(countUnreadSessions(host, [], [])).toBe(0);
+  });
+
+  it("only wakes the Dock for distinct totals on a live connection", () => {
+    const { gateway, current } = connectedStore();
+    const reporter = startNativeGatewayHealthReporting(gateway);
+    cleanups.push(reporter.dispose);
+    const events = vi.fn();
+    window.addEventListener(EVENT, events);
+    cleanups.push(() => window.removeEventListener(EVENT, events));
+    reporter.reportUnreadSessions(2);
+    gateway.setSessionKey("agent:main:another");
+    reporter.reportUnreadSessions(2);
+    expect(events).toHaveBeenCalledOnce();
+    expect(Reflect.get(window, HEALTH).unreadSessions).toBe(2);
+    reporter.reportUnreadSessions(0);
+    expect(Reflect.get(window, HEALTH).unreadSessions).toBeUndefined();
+    reporter.reportUnreadSessions(1);
+    current().testOptions.onClose?.({ code: 1006, reason: "lost", willRetry: true });
+    reporter.reportUnreadSessions(5);
+    expect(Reflect.get(window, HEALTH).unreadSessions).toBeUndefined();
+    current().testOptions.onHello?.(GATEWAY_STORE_TEST_HELLO);
+    expect(Reflect.get(window, HEALTH).unreadSessions).toBeUndefined();
+    reporter.dispose();
+    reporter.reportUnreadSessions(3);
+    expect(Reflect.get(window, HEALTH).health).toBe("unknown");
+  });
+
   it("reports endpoint changes and cannot be overwritten by a replaced client", () => {
     const { gateway, current } = connectedStore();
-    const stop = startNativeGatewayHealthReporting(gateway);
+    const { dispose: stop } = startNativeGatewayHealthReporting(gateway);
     cleanups.push(stop);
     const oldClient = current();
     const gatewayUrl = "wss://other.example/control";

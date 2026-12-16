@@ -105,12 +105,16 @@ export class AppSidebarOwner extends AppSidebarSessionNavigationElement implemen
 
   override shouldPublishSessionData(): boolean {
     this.snapshot.synchronize();
+    if (this.sidebarSnapshot) {
+      return false;
+    }
+    const readSections = () =>
+      this.zonedVisibleSections(this.selectedAgentSessionRows(this.getSessionNavigationState()));
+    this.sessionDataContext.nativeGatewayHealth?.reportUnreadSessions(readSections().unreadCount);
     return (
-      !this.sidebarSnapshot &&
+      this.navigationVisible &&
       this.sessionProjection.shouldPublishSessionData(this, {
-        sections: () =>
-          this.zonedVisibleSections(this.selectedAgentSessionRows(this.getSessionNavigationState()))
-            .sections,
+        sections: () => readSections().sections,
         tree: () => this.visibleSessionTreeInOrder(),
         catalogs: () => this.sidebarSessionCatalogs(),
         ownerOptions: () => this.ownerOptions,

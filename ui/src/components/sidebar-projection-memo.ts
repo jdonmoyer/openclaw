@@ -97,6 +97,8 @@ export type SidebarProjectionHost = Parameters<typeof canWriteSidebarGroups>[0] 
   expandedAgentId(): string;
   sessionNavigationAgentId(session: Pick<SidebarRecentSession, "key" | "agentId">): string;
   selectedAgentMainSessionKey(agentId: string): string;
+  mainSessionRow(agentId: string): GatewaySessionRow | null;
+  projectHomeSession(row: GatewaySessionRow, agentId: string): SidebarHomeSession;
   knownSessionGroups(): string[];
   knownSectionOrder(): string[];
   visibleSessionCatalogs(): SessionDataOwner["sessionCatalogs"];
@@ -327,6 +329,7 @@ export function memoizedSidebarSections(
       catalogs,
       catalogRows,
       scopeAgentId,
+      context?.nativeGatewayHealth,
       roster,
       host.collapsedSessionSections,
       host.effectiveSessionsGrouping(),
@@ -384,10 +387,11 @@ export function memoizedSidebarSections(
             pinTime,
           )
         : [];
-      return host.sessionProjection.project({
+      const referencedRows = [...catalogRows.values(), ...personalPins];
+      const projected: SidebarVisibleSections = host.sessionProjection.project({
         rows,
         route,
-        referencedRows: [...catalogRows.values(), ...personalPins],
+        referencedRows,
         personalPins,
         sections,
         pinnedKeys,
@@ -425,6 +429,12 @@ export function memoizedSidebarSections(
           activity: host.narration?.read(),
         },
       });
+      projected.unreadCount = context?.nativeGatewayHealth?.countUnreadSessions(
+        host,
+        roster?.agentIds,
+        [...rows, ...referencedRows],
+      );
+      return projected;
     },
   );
 }

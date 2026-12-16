@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance
 import { createDeferred } from "../../../test/helpers/promise.ts";
 import type { GatewaySessionRow, SessionsListResult } from "../api/types.ts";
 import { makeBootRoster } from "../app/bootstrap.test-support.ts";
+import { countUnreadSessions } from "../app/native-gateway-health.runtime.ts";
 import type { ApplicationOverlaySnapshot } from "../app/overlays-types.ts";
 import * as sessionRename from "../lib/session-rename.ts";
 import { captureBootRoster } from "../lib/sessions/session-boot-roster.ts";
@@ -97,7 +98,7 @@ const session = (name: string, fields: Partial<GatewaySessionRow> = {}): Gateway
 
 const createQuestionClient = () => createTestGatewayClient(vi.fn(async () => ({ questions: [] })));
 
-async function mount(rows: GatewaySessionRow[]) {
+async function mount(rows: GatewaySessionRow[], reportUnreadSessions?: (count: number) => void) {
   const sessions = createSessionsHarness("main", []);
   const publish = (next: GatewaySessionRow[]) =>
     sessions.publishList({
@@ -115,6 +116,11 @@ async function mount(rows: GatewaySessionRow[]) {
     sessions.sessions,
     makeBootRoster({ agents: [{ id: "main" }, { id: "work" }] }),
   );
+  if (reportUnreadSessions) {
+    Object.assign(context, {
+      nativeGatewayHealth: { countUnreadSessions, reportUnreadSessions, dispose: vi.fn() },
+    });
+  }
   const overlayListeners = new Set<(snapshot: ApplicationOverlaySnapshot) => void>();
   context.overlays.subscribe = (listener) => {
     overlayListeners.add(listener);
@@ -830,6 +836,21 @@ describe("sidebar projection memo", () => {
       expect(row(rows[39]!.key)).not.toBeNull();
     },
   );
+
+  it("updates the Dock for remote reads with the sessions panel hidden", async () => {
+    const first = session("first", { unread: true });
+    const second = session("second", { unread: true });
+    const reportUnreadSessions = vi.fn();
+    const { sidebar, publish } = await mount([first, second], reportUnreadSessions);
+    await waitForSolid(() => expect(reportUnreadSessions).toHaveBeenLastCalledWith(2));
+    await update(sidebar, { navigationView: "online" });
+    const read = { ...first, unread: false };
+    publish([read, second]);
+    await waitForSolid(() => expect(reportUnreadSessions).toHaveBeenLastCalledWith(1));
+    await update(sidebar, { navigationVisible: false });
+    publish([read, { ...second, unread: false }]);
+    await waitForSolid(() => expect(reportUnreadSessions).toHaveBeenLastCalledWith(0));
+  });
 
   it("keeps the shared zone parked while navigation is hidden", async () => {
     const rows = [session("first"), session("second")];

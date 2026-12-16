@@ -114,6 +114,7 @@ export type SidebarVisibleSections = {
   needsListButton?: boolean;
   /** The route kept a row the ordinary page window would not have shown. */
   routeShapedWindow?: boolean;
+  unreadCount?: number;
 };
 
 type SidebarPresentationHost = Pick<

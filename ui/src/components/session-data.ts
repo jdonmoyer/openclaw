@@ -272,13 +272,19 @@ export class SessionDataOwner implements SessionCatalogDataOwner {
     if (roster) {
       publishSidebarSessionList(this, { ...roster, agentId: null });
     }
-    if (!this.active || !this.inputs.navigationVisible || this.renderFrame !== undefined) {
+    if (
+      !this.active ||
+      !(this.inputs.navigationVisible || this.context.nativeGatewayHealth) ||
+      this.renderFrame !== undefined
+    ) {
       return;
     }
     const publish = () => {
-      this.synchronizePresentedSessions();
+      if (this.inputs.navigationVisible) {
+        this.synchronizePresentedSessions();
+      }
       this.renderFrame = undefined;
-      if (this.inputs.navigationVisible && this.inputs.shouldPublishSessionData()) {
+      if (this.inputs.shouldPublishSessionData()) {
         this.notify();
       }
     };
@@ -315,7 +321,7 @@ export class SessionDataOwner implements SessionCatalogDataOwner {
     this.active = true;
     this.synchronize();
     this.synchronizePresentedSessions();
-    if (this.inputs.navigationVisible && this.inputs.shouldPublishSessionData()) {
+    if (this.inputs.shouldPublishSessionData()) {
       this.notify();
     }
     return () => this.disconnect();
