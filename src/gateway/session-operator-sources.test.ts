@@ -11,6 +11,7 @@ import type { InternalSessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { registerInternalHook, unregisterInternalHook } from "../hooks/internal-hooks.js";
 import { GatewayOperatorAccessUnavailableError } from "../infra/operator-authority-error.js";
+import { setActivePluginRegistry } from "../plugins/runtime.js";
 import {
   linkUserChannelIdentity,
   unlinkUserChannelIdentity,
@@ -24,6 +25,7 @@ import {
   ensureProfileForEmail,
   ensureProfileForTailscaleIdentity,
 } from "../state/user-profiles.js";
+import { createChannelTestPluginBase, createTestRegistry } from "../test-utils/channel-plugins.js";
 import { withOpenClawTestState } from "../test-utils/openclaw-test-state.js";
 import { captureAgentTurnPrincipal } from "./agent-turn/principal.js";
 import { captureGatewayAuthPolicy } from "./auth-policy.js";
@@ -34,6 +36,7 @@ import {
   setOpenClawIdTunnelPrincipalLookup,
   type OpenClawIdTunnelPrincipal,
 } from "./openclaw-id/tunnel-principal.js";
+import { admitScheduledRequesterGrant } from "./operator-admission.js";
 import { authorizeGatewaySessionCreation } from "./operator-role-policy.js";
 import { gatewayWithRole } from "./operator-role.test-support.js";
 import { prepareGatewayOperatorRunAuthority } from "./operator-run-authority.js";
@@ -447,7 +450,7 @@ it("stops role-only session turns once a person's only sign-in has ended", () =>
       { accountId: "acct", email: "person@id.example.test" },
       {},
     );
-    const turn = await roleOnlyTurn(stateDir, id);
+    const turn = await roleOnlyTurn(stateDir, id, undefined, { telegram: { enabled: true } });
     try {
       // OpenClaw ID is still starting, so membership is unknown rather than ended.
       await expect(turn()).rejects.toBeInstanceOf(GatewayOperatorAccessUnavailableError);
@@ -469,6 +472,41 @@ it("stops role-only session turns once a person's only sign-in has ended", () =>
       setOpenClawIdOwnerAccountResolver(undefined);
     }
   }));
+
+it.each([true, false])("refuses a removed person's scheduled grant (roles=%s)", (roles) =>
+  withOpenClawTestState({ scenario: "minimal", prepareProfileCatalog: true }, async () => {
+    const { id: profileId } = ensureOpenClawIdUserProfile(
+      { accountId: "acct", email: "person@id.example.test" },
+      {},
+    );
+    const config: OpenClawConfig = {
+      gateway: {
+        openclawId: { enabled: true },
+        ...(roles
+          ? {
+              roles: {
+                default: "worker",
+                definitions: {
+                  worker: { agents: "*", scopes: ["operator.write"], sessions: { others: "none" } },
+                },
+              },
+            }
+          : {}),
+      },
+    };
+    const admit = () =>
+      admitScheduledRequesterGrant(config, "main", { kind: "profile", profileId });
+    try {
+      await expect(admit()).rejects.toBeInstanceOf(GatewayOperatorAccessUnavailableError);
+      setOpenClawIdMemberAccountLookup((account) => account === "acct");
+      expect((await admit())?.principal).toEqual({ kind: "profile", profileId });
+      setOpenClawIdMemberAccountLookup(() => false);
+      await expect(admit()).rejects.toMatchObject({ refusal: "sign-in-ended" });
+    } finally {
+      setOpenClawIdMemberAccountLookup(undefined);
+    }
+  }),
+);
 
 it.each([
   ["email", () => ensureProfileForEmail("person@example.test")],
@@ -492,6 +530,32 @@ it.each([
     }
   }),
 );
+
+it("counts a linked chat account as a sign-in only while its channel can start it", () =>
+  withOpenClawTestState({ scenario: "minimal" }, async ({ stateDir }) => {
+    const { id } = ensureOpenClawIdUserProfile({ accountId: "acct", email: null }, {});
+    linkUserChannelIdentity(id, { channelId: "telegram", accountId: "default", senderId: "42" });
+    const turn = await roleOnlyTurn(stateDir, id);
+    setOpenClawIdMemberAccountLookup(() => false);
+    let accounts = ["default"];
+    let configured = true;
+    const plugin = createChannelTestPluginBase({
+      id: "telegram",
+      config: { listAccountIds: () => accounts, isConfigured: () => configured },
+    });
+    setActivePluginRegistry(createTestRegistry([{ pluginId: "telegram", plugin, source: "test" }]));
+    try {
+      expect(await turn()).toEqual(["operator.write"]);
+      configured = false;
+      await expect(turn()).rejects.toMatchObject({ refusal: "sign-in-ended" });
+      configured = true;
+      accounts = [];
+      await expect(turn()).rejects.toMatchObject({ refusal: "sign-in-ended" });
+    } finally {
+      setActivePluginRegistry(createTestRegistry());
+      setOpenClawIdMemberAccountLookup(undefined);
+    }
+  }));
 
 it("stops role-only session turns for a person removed from the proxy's allowed users", () =>
   withOpenClawTestState({ scenario: "minimal" }, async ({ stateDir }) => {
@@ -519,7 +583,8 @@ it("stops role-only session turns for a person removed from the proxy's allowed 
     const removed = await allow(["bob"]);
     await expect(removed()).rejects.toMatchObject({ refusal: "requester-access-ended" });
     linkUserChannelIdentity(id, { channelId: "telegram", accountId: "default", senderId: "42" });
-    expect(await removed()).toEqual(["operator.write"]);
+    const linked = await allow(["bob"], { telegram: { enabled: true } });
+    expect(await linked()).toEqual(["operator.write"]);
     for (const telegram of [{ enabled: false }, { accounts: { default: { enabled: false } } }]) {
       const disabled = await allow(["bob"], { telegram });
       await expect(disabled()).rejects.toMatchObject({ refusal: "requester-access-ended" });

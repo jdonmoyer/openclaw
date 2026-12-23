@@ -578,7 +578,8 @@ it("a transient access failure refuses one occurrence and the next one admits fr
   const next = await run();
   const backoffSeconds = errorBackoffMs(failed.consecutiveErrors ?? 0) / 1000;
   console.log(`ROLE_CEILING_ROW transient ${JSON.stringify({ failed, backoffSeconds, next })}`);
-  const error = admissionFailure("Gateway access policy is unavailable; retry the operation.");
+  const error =
+    "OpenClaw did not run this automation. Its owner's access to this Gateway cannot be checked right now. Retry when OpenClaw ID is ready.";
   expect(failed).toMatchObject({ status: "error", enabled: true, observed: undefined });
   expect(failed.lastError).toBe(error);
   expect(failed.history).toContain(error);

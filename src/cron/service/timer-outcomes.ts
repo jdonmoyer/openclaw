@@ -111,6 +111,7 @@ export function applyJobResult(
       candidate,
       deferredNotifications: opts.deferredNotifications,
     });
+  const ownerUnavailable = result.failureNotificationDetail?.kind === "human-owner-unavailable";
   const previousScheduleState = {
     enabled: job.enabled,
     nextRunAtMs: job.state.nextRunAtMs,
@@ -333,7 +334,8 @@ export function applyJobResult(
         !preserveOneShotSchedule &&
         !job.enabled &&
         !job.state.autoDisabled &&
-        !result.parentUnavailable
+        !result.parentUnavailable &&
+        !ownerUnavailable
       ) {
         job.state.oneShotEnded = true;
       }
@@ -355,7 +357,10 @@ export function applyJobResult(
       job.schedule.kind === "at"
         ? permanentFailure?.recovery !== undefined
         : isRecurringTimeSchedule(job.schedule) && permanentFailure?.recovery === "schedule";
-    if (permanentFailure && (isPluginCommandCronJob(job) || (job.operatorSource && !canRecover))) {
+    if (
+      permanentFailure &&
+      (isPluginCommandCronJob(job) || ownerUnavailable || (job.operatorSource && !canRecover))
+    ) {
       job.enabled = false;
       job.state.nextRunAtMs = undefined;
       job.state.startupCatchupAtMs = undefined;

@@ -381,6 +381,10 @@ export class CronStreamJobOwner {
 
     let run: ManagedRun;
     try {
+      const access = this.params.ownerAccess?.assert(this.job);
+      if (access) {
+        await access;
+      }
       run = await spawnCronStreamSource({
         job: this.job,
         scheduleKey: this.scheduleKey,
@@ -430,6 +434,10 @@ export class CronStreamJobOwner {
         this.desiredRunning = false;
         this.state = "stopped";
         await this.persistState({ streamStatus: "error", streamError: error.message });
+        if (error.refusal === "automation-owner-access-ended") {
+          // Pausing stops this owner, and that stop is queued behind this start.
+          void this.params.ownerAccess?.pause(this.job);
+        }
         return;
       }
       await this.recoverSource(`stream source failed to start: ${String(error)}`);

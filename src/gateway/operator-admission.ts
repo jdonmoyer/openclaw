@@ -24,7 +24,6 @@ import {
   prepareCommandOwnerAuthority,
 } from "../auto-reply/command-owner-facts.js";
 import type { MsgContext } from "../auto-reply/templating.js";
-import { isChannelAccountExplicitlyDisabled } from "../channels/account-config-enabled.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { isAbortError } from "../infra/abort-signal.js";
@@ -60,11 +59,13 @@ import { UserProfileNotFoundError } from "../state/user-profiles-schema.js";
 import type {
   PreparedUserProfileIdentity,
   UserChannelIdentity,
+  UserProfileAccessFacts,
 } from "../state/user-profiles.types.js";
 import { isInternalMessageChannel } from "../utils/message-channel.js";
 import { resolveGatewayAuthPolicyGrant } from "./auth-policy.js";
 import { resolveGatewayAuthForConfig } from "./auth-resolve.js";
 import { gatewayPersonPrincipalAuthError, type ResolvedGatewayAuth } from "./auth.js";
+import { canSignInThroughChannelAccount } from "./channel-account-sign-in.js";
 import { prepareChannelOperatorAuthority } from "./channel-operator-authority.js";
 import type { CronAuthenticatedChannelRequester } from "./cron-creator-authority-grant.types.js";
 import {
@@ -268,15 +269,16 @@ function resolveAdmissionAuth(context: OperatorAdmissionContext, config: OpenCla
   );
 }
 
-/** A role alone must not outlive the sign-in that was the person's only way in. */
-export async function assertSignInRemains(
-  identity: PreparedUserProfileIdentity,
+/** Whether a person can sign in without OpenClaw ID. */
+export async function hasOtherSignIn(
+  profile: UserProfileAccessFacts,
   context: OperatorAdmissionContext,
   verifiedIdentity: string | undefined,
-): Promise<void> {
+): Promise<boolean> {
+  if (profile.profileId === GATEWAY_OWNER_PROFILE_ID) {
+    return true;
+  }
   const config = (context.getCommittedRuntimeConfig ?? context.getRuntimeConfig)();
-  const { profile } = identity.readCurrentFacts();
-  const accounts = profile.openclawIdAccountIds;
   const auth = resolveAdmissionAuth(context, config);
   const allowUsers = auth.mode === "trusted-proxy" ? auth.trustedProxy?.allowUsers : undefined;
   const removedFromProxy =
@@ -290,13 +292,29 @@ export async function assertSignInRemains(
           matchesVerifiedIdentity(user, verifiedIdentity))
       );
     });
+  if (!removedFromProxy && (profile.emails.length > 0 || profile.hasOtherIdentity)) {
+    return true;
+  }
+  for (const { identity } of await listCanonicalUserChannelIdentities(profile.profileId)) {
+    if (await canSignInThroughChannelAccount(config, identity.channelId, identity.accountId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A role alone must not outlive the sign-in that was the person's only way in. */
+export async function assertSignInRemains(
+  identity: PreparedUserProfileIdentity,
+  context: OperatorAdmissionContext,
+  verifiedIdentity: string | undefined,
+): Promise<void> {
+  const config = (context.getCommittedRuntimeConfig ?? context.getRuntimeConfig)();
+  const { profile } = identity.readCurrentFacts();
+  const accounts = profile.openclawIdAccountIds;
   if (
-    (!removedFromProxy &&
-      (!accounts?.length || profile.emails.length > 0 || profile.hasOtherIdentity)) ||
-    (await listCanonicalUserChannelIdentities(profile.profileId)).some(
-      ({ identity: { channelId: channel, accountId } }) =>
-        !isChannelAccountExplicitlyDisabled({ cfg: config, channel, accountId }),
-    )
+    (!accounts?.length && profile.emails.length === 0) ||
+    (await hasOtherSignIn(profile, context, verifiedIdentity))
   ) {
     return;
   }
@@ -906,6 +924,7 @@ export async function admitScheduledRequesterGrant(
     | { kind: "channel"; requester: CronAuthenticatedChannelRequester; profileId?: string }
     | { kind: "profile"; profileId: string },
   recoveryGrant?: import("../plugins/gateway-access-policy.types.js").GatewayAccessGrantRef,
+  signInChecked = false,
 ): Promise<
   | {
       grant: TurnGrant;
@@ -954,6 +973,14 @@ export async function admitScheduledRequesterGrant(
       facts = { kind: "recorded", snapshot: linked.operatorProfile, agentId };
     } else {
       const { profileId } = requester;
+      const identity = await prepareUserProfileIdentity(profileId);
+      try {
+        if (!signInChecked) {
+          await assertSignInRemains(identity, { getRuntimeConfig: () => config }, undefined);
+        }
+      } finally {
+        identity.release();
+      }
       const current = captureResidentUserProfileAccess(profileId).readCurrentFacts();
       enforced = isOperatorRoleEnforcedFor(config, operatorRoleSubject(current));
       if (!enforced && !recoveryGrant) {
