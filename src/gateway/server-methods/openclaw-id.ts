@@ -614,6 +614,7 @@ export const openclawIdHandlers: GatewayRequestHandlers = {
     const unavailable = await service.unavailableV2Status();
     if (unavailable) {
       const { protocol, upgrade } = await service.protocolStatus();
+      const signIn = resolveOpenClawIdSignInRoute(opts.client);
       opts.respond(true, {
         protocol,
         upgrade: channel === "local_operator" ? upgrade : null,
@@ -625,8 +626,8 @@ export const openclawIdHandlers: GatewayRequestHandlers = {
         accountSignIn:
           config?.issuerUrl &&
           config.clientId &&
-          resolveOpenClawIdSignInRoute(opts.client) === "device"
-            ? "device"
+          (signIn === "device" || unavailable.state === "unconfigured")
+            ? signIn
             : null,
         owner: false,
         connection: { kind: "none" },
