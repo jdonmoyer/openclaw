@@ -9,6 +9,7 @@ import {
 } from "../../sessions/agent-harness-session-key.js";
 import { parseAgentSessionKey } from "../../sessions/session-key-utils.js";
 import { acceptGatewayDeviceSourceAuthority } from "../device-revocation.js";
+import { assertProfileSignInRemains } from "../operator-admission.js";
 import { isNamedOperatorRoleEnforcementEnabled } from "../operator-role-enforcement.js";
 import {
   resolveOperatorRolePolicy,
@@ -130,6 +131,13 @@ export const cronWakeHandler: GatewayRequestHandler = async (request) => {
               ? { createIfMissing: true as const }
               : {}),
             captureWakeTarget: async (targetAgentId, targetSessionKey) => {
+              const running = client?.internal?.operatorRunAuthority;
+              if (running?.personSignIn) {
+                await assertProfileSignInRemains(
+                  running.profileId,
+                  context.resolveGatewayContext?.() ?? context,
+                );
+              }
               const requester = await captureManualWakeRequester(request, targetAgentId);
               releaseRequester = requester.release;
               return captureSessionEventTargetForHost(targetAgentId, targetSessionKey, {

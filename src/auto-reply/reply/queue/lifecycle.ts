@@ -1,4 +1,7 @@
-import type { OperatorAdmissionContext } from "../../../gateway/operator-admission.js";
+import {
+  assertProfileSignInRemains,
+  type OperatorAdmissionContext,
+} from "../../../gateway/operator-admission.js";
 import { captureQueuedOperatorRecoverySource } from "../../../gateway/operator-run-recovery-source.js";
 import {
   restoreGatewayQueuedOperatorRecovery,
@@ -162,13 +165,30 @@ export async function prepareFollowupRunOperatorAuthority(
   const recoveredWrite =
     run.run.inputProvenance?.sourceTool === "restart" &&
     run.run.internalEventExecution?.requiredQueuedStartScope === "operator.write";
-  if (!state || (!state.enqueued && !recoveredWrite) || state.adopted || !run.operatorAuthority) {
+  const restoresSource = state?.enqueued || recoveredWrite;
+  const { inputProvenance } = run.run;
+  const authority = run.operatorAuthority;
+  const wokenAgain =
+    inputProvenance?.kind === "internal_system" &&
+    (authority?.personSignIn
+      ? inputProvenance.sourceTool !== "cron" && inputProvenance.sourceTool !== "task"
+      : !restoresSource &&
+        inputProvenance.sourceTool === "exec" &&
+        authority?.authPolicy?.verifiedIdentity &&
+        !authority.authPolicy.delegation);
+  if (!state || (!restoresSource && !wokenAgain) || state.adopted || !run.operatorAuthority) {
     return;
   }
   if (state.completed) {
     throw new Error("Input completed before source adoption");
   }
   try {
+    if (wokenAgain) {
+      await assertProfileSignInRemains(run.operatorAuthority.profileId, context);
+      if (!restoresSource) {
+        return;
+      }
+    }
     const automation = run.run.scheduledAutomation;
     const restore = automation
       ? restoreScheduledAutomationOperator
