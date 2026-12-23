@@ -622,7 +622,12 @@ export const openclawIdHandlers: GatewayRequestHandlers = {
         link: { version: 2, linked: false },
         channel: channel ?? null,
         remoteAccessSetup: null,
-        accountSignIn: null,
+        accountSignIn:
+          config?.issuerUrl &&
+          config.clientId &&
+          resolveOpenClawIdSignInRoute(opts.client) === "device"
+            ? "device"
+            : null,
         owner: false,
         connection: { kind: "none" },
         services,
@@ -650,12 +655,13 @@ export const openclawIdHandlers: GatewayRequestHandlers = {
       !principal &&
       !opts.client?.internal?.remoteIngressPrincipal &&
       opts.client?.connect?.scopes?.includes("operator.admin") === true;
-    const { protocol, upgrade } = await service.protocolStatus(localAdmin, owner);
+    const { protocol, upgrade, setupProblem } = await service.protocolStatus(localAdmin, owner);
     opts.respond(true, {
       remoteAccessSetup,
       ...(publication && setup && !("ok" in setup) && isCurrent(setup) ? { publication } : {}),
       protocol,
       upgrade: owner ? upgrade : null,
+      ...(owner && setupProblem ? { setupProblem } : {}),
       pendingSetup: !link.linked && localAdmin ? service.pendingSetup() : null,
       status: service.status(),
       link,

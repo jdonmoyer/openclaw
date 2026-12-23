@@ -839,6 +839,27 @@ describe("approved OpenClaw ID account menu", () => {
     });
   });
 
+  it.each([
+    ["on", "open OpenClaw on the computer that runs this claw"],
+    ["unconfigured", "Remote access is not set up for this claw"],
+  ] as const)("explains where v2 setup happens when remote access is %s", async (state, reason) => {
+    await signIn(status());
+    const { text } = menu(
+      status({
+        channel: null,
+        remoteAccessSetup: "personal_admin",
+        accountSignIn: "device",
+        owner: false,
+        connection: { kind: "none" },
+        status: { state },
+        link: { version: 2, linked: false },
+        protocol: { active: null, offered: "v2" },
+      }),
+    );
+    expect(text).toContain("Set up remote access");
+    expect(text).toContain(reason);
+  });
+
   it("offers Turn on remote access to an admin on a personal sign-in, not to other people", async () => {
     await signIn(status());
     const personal = (remoteAccessSetup: OpenClawIdStatusResult["remoteAccessSetup"]) =>

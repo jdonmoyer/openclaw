@@ -1084,6 +1084,13 @@ it("starts with an unchecked new kit after canceling a rejected confirmation", a
   );
 });
 
+it("explains why setup can't start before sign-in", async () => {
+  open({ ...first, setupProblem: "Transport missing" });
+  await shows("Transport missing");
+  expect(account.signInWithOpenClawId).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("Continue");
+});
+
 it("names a Discovery without v2 when it refuses the setup confirmation", async () => {
   const request = await readyToSwitch(upgrade("available"));
   request.mockRejectedValueOnce(discoveryUnavailable);

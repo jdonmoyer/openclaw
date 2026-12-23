@@ -153,16 +153,21 @@ OpenClaw ID lets you open this claw from your other devices without opening a po
 }
 ```
 
-No service URL has a production default yet. The Gateway reports `unconfigured` until a relay is set. The default v1 settings apply without a restart. [OpenClaw ID v2](/gateway/config-gateway#openclaw-id-protocol) needs an explicit protocol choice and a Gateway restart.
+No service URL has a production default yet. The Gateway reports `unconfigured` until `issuerUrl`, `discoveryUrl`, `loaderDomain`, and a relay are set. New setups use [OpenClaw ID v2](/gateway/config-gateway#openclaw-id-protocol).
 
 <a id="make-a-claw-reachable" />
 
 ### Turn on remote access
 
-1. With the lab on, open the account menu (your avatar, bottom left of the sidebar) and choose **Sign in with OpenClaw ID**.
-2. Choose **Turn on remote access**. If setup asks for a **Link code**, get one from **Add a claw** at `https://claws.<loaderDomain>/link`.
-3. Save the recovery kit (`OCK1-…`) and confirm that you saved it. The kit never leaves the browser.
-4. Setup links the claw and approves this browser as an owner device. The address is `<name>-<account tag>.<loaderDomain>`. Without a link code, the claw is linked locally and you can publish it later.
+1. On the computer that runs the claw, open the Control UI in Chrome 160 or later.
+2. Choose **Set up remote access** in the sidebar or account menu. If remote access can't be set up yet, OpenClaw tells you why before you sign in.
+3. Sign in with OpenClaw ID and choose a name. The address is `<name>-<account tag>.<loaderDomain>`.
+4. Save the recovery kit (`OCK2-…`) and confirm that you saved it. The kit never leaves the browser.
+5. Compare the address and kit ID with the downloaded file name, then confirm.
+
+#### Set up with v1
+
+With `gateway.openclawId.protocol: "v1"`, sign in from the account menu, choose **Turn on remote access**, and save the `OCK1-…` kit. If setup asks for a **Link code**, get one from **Add a claw** at `https://claws.<loaderDomain>/link`. Without a link code, the claw is linked locally and you can publish it later.
 
 You can do this on the computer that runs the claw (direct loopback), or as an **admin** through a personal sign-in such as Tailscale Serve, Cloudflare Access, another trusted proxy, or an enterprise principal. It is refused for shared token or password connections over the network, members, non-administrators, and connections over the OpenClaw ID tunnel.
 
