@@ -6,7 +6,6 @@ import { resolveCapabilityModelCandidatesAsync } from "../../media-generation/ru
 import { resolvePluginCapabilityProviders } from "../../plugins/capability-provider-runtime.js";
 import { isInstalledPluginEnabled } from "../../plugins/installed-plugin-index.js";
 import type { PluginMetadataSnapshot } from "../../plugins/plugin-metadata-snapshot.types.js";
-import { getActiveRuntimeWebToolsMetadataFromState } from "../../secrets/runtime-web-tools-state.js";
 import { isTtsProviderConfiguredAsync, resolveTtsConfig } from "../../tts/tts.js";
 import { isWebFetchProviderConfigured, listWebFetchProviders } from "../../web-fetch/runtime.js";
 
@@ -141,15 +140,10 @@ export async function planInstalledProviderSlots(params: {
         guidance: `web_fetch provider ${displayList(ids)} needs setup before it can be the fallback. tools.web.fetch.provider is unchanged.`,
       });
     } else {
-      const runtime = getActiveRuntimeWebToolsMetadataFromState()?.fetch;
-      const detected =
-        runtime?.providerSource === "auto-detect" ? runtime.selectedProvider : undefined;
       plans.push({
         guidance: current
           ? `web_fetch now falls back to ${displayRef(ready.id)} instead of ${displayRef(current)}. To switch back, set tools.web.fetch.provider to ${displayRef(current)}.`
-          : detected && detected !== ready.id
-            ? `web_fetch now falls back to ${displayRef(ready.id)} instead of the auto-detected ${displayRef(detected)}. To switch back, remove tools.web.fetch.provider.`
-            : `web_fetch now falls back to ${displayRef(ready.id)} (tools.web.fetch.provider).`,
+          : `web_fetch now falls back to ${displayRef(ready.id)} (tools.web.fetch.provider).`,
         apply(draft) {
           const target = (((draft.tools ??= {}).web ??= {}).fetch ??= {});
           assertProviderSlotUnchanged(target.provider === current && target.enabled !== false);
